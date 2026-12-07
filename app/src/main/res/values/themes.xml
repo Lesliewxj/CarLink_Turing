@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统栏统一深色：导航栏不显式设置时，MagicOS 会按浅色主题给一个**白色**底
+         （实测 #FCFCFC）——正常界面里是底部一条白边，假息屏时（全屏黑遮罩）
+         尤其突兀，看起来像没适配全面屏（2026-10-18 用户截图反馈）。
+         假息屏遮罩是 APPLICATION_OVERLAY 窗口，只能覆盖内容区（系统栏由 SystemUI
+         画在其上），所以系统栏颜色必须自身就是黑的才能与遮罩融为一体。 -->
+    <style name="Theme.CarPlaySender" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorBackground">#101418</item>
+    </style>
+
+    <!-- 车机桌面（dock/网格/设置）：窗口透明——壁纸由 GL 合成器画在最底层，
+         Activity 不垫底色（否则壁纸被盖住） -->
+    <style name="Theme.CarPlaySender.Launcher" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <!-- 设置宿主（单 Activity 响应式，2026-11-07 统一）：车机屏与手机屏共用本主题。
+         曾继承 Launcher 的透明窗口——车机侧设置滑入时透出桌面；统一后手机侧也用
+         它，透明会透出手机桌面，故改继承不透明的 Theme.CarPlaySender
+         （colorBackground=#101418 深底），车机侧滑动转场保留（差异仅滑入瞬间
+         从「透出桌面」变「深底滑入」）。 -->
+    <style name="Theme.CarPlaySender.Settings" parent="Theme.CarPlaySender">
+        <item name="android:windowAnimationStyle">@style/CarPlaySettingsAnimation</item>
+    </style>
+
+    <style name="CarPlaySettingsAnimation" parent="">
+        <item name="android:activityOpenEnterAnimation">@anim/settings_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/stay</item>
+        <item name="android:activityCloseEnterAnimation">@anim/stay</item>
+        <item name="android:activityCloseExitAnimation">@anim/settings_out</item>
+    </style>
+
+    <!-- 静默投屏跳板（audio/SilentProjectionActivity）：全透明、无动画、不抢焦点。
+         该 Activity 继承 android.app.Activity（不是 AppCompat），所以父主题只能用平台主题。 -->
+    <style name="Theme.CarPlaySender.SilentTranslucent" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+    </style>
+</resources>
