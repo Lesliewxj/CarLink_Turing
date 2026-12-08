@@ -18,8 +18,12 @@ import io.github.shaonialife.cardeck.protocol.NativeBridge
  */
 object AirPlayFeatures {
     /** 解析失败 = null（Rust 侧 `Long.MIN_VALUE` 哨兵转译）。 */
-    fun parse(txt: String?): Long? = NativeBridge.nativeAirplayFeaturesParse(txt.orEmpty()).takeIf { it != Long.MIN_VALUE }
+    fun parse(txt: String?): Long? =
+        if (!NativeBridge.available) null
+        else NativeBridge.nativeAirplayFeaturesParse(txt.orEmpty()).takeIf { it != Long.MIN_VALUE }
 
     /** 接收端是否声明配对/加密能力（fw @0x2276c6d98 四位或集）；null = 未知。 */
-    fun supportsPairing(features: Long?): Boolean? = features?.let { NativeBridge.nativeAirplaySupportsPairing(it) }
+    fun supportsPairing(features: Long?): Boolean? =
+        if (!NativeBridge.available) null
+        else features?.let { NativeBridge.nativeAirplaySupportsPairing(it) }
 }

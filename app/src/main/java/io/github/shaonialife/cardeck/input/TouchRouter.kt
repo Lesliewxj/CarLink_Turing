@@ -132,12 +132,12 @@ object TouchRouter {
         context: Context,
         contact: Contact,
     ) {
-        // 空闲槽占位在**入口**丢弃（DiPlay 每帧恒发 #0/#1 两槽，#1 恒 (0,0) 未按下）。
         // 注意 Contact.down=true 同时涵盖「按下」与「移动」——队列里该 slot 的**第一条
         // down 条目是 DOWN，其余是 MOVE**，合并规则必须按此区分（2026-11-21 教训：
         // 首版「UP 替换队尾 down 条目」把快速点击的 DOWN 也吞了——队列只剩孤立 UP
         // 被服务端吸收 → 点击全部丢失、滑动却正常，正是用户观察到的症状）。
-        if (!contact.down && contact.xPixels == 0 && contact.yPixels == 0) return
+        // (0,0) 占位过滤移到 onContact（drain 单线程）：需查 pressedSlots 才能区分
+        // 「空闲占位」与「真实抬指恰落 (0,0)」——后者被入口过滤误吞会让 slot 卡死按下态。
         val ctx = context.applicationContext
         synchronized(queueLock) {
             var firstDownIdx = -1
@@ -192,8 +192,11 @@ object TouchRouter {
         context: Context,
         contact: Contact,
     ) {
-        // 空闲槽占位（未按下且 0,0）忽略
-        if (!contact.down && contact.xPixels == 0 && contact.yPixels == 0) return
+        // 空闲槽占位（未按下且 0,0）：**仅槽无活动按下时**丢弃——真实抬指若恰落在
+        // 流坐标左上角 (0,0) 会被无差别过滤吞掉，slot 卡死按下态（pressedSlots 残留至
+        // reset()）。DiPlay 每帧恒发的 #1 (0,0) 占位因槽未按下照旧丢弃，行为不变。
+        // 本函数在 drain（touchExecutor 单线程）内，pressedSlots 访问无竞态。
+        if (!contact.down && contact.xPixels == 0 && contact.yPixels == 0 && !pressedSlots.containsKey(contact.slot)) return
         val px = (contact.xPixels * coordScaleX).toInt().coerceAtLeast(0)
         val py = (contact.yPixels * coordScaleY).toInt().coerceAtLeast(0)
 
@@ -321,8 +324,13 @@ object TouchRouter {
             targetDisplay =
                 if (launcher.gridDisplayId >= 0) launcher.gridDisplayId else launcher.activeAppDisplayId()
             if (launcher.dockAtBottom) {
-                localX = px
-                localY = py
+                // 竖屏：应用区=画布全宽（dock 在底部），把手横向（y=dashSplitPos）。
+                // 必须乘 gridScale()——grid 屏密度=手机侧，屏内 px = 画布 px × 倍率。
+                // 与上方竖屏 app 分支（activeAppScale）同一类换算；漏乘则把手拖拽
+                // 注入位置缩到约 1/scale 处（2026-11-19 app 分支已修，此处遗漏）。
+                val scale = launcher.gridScale().coerceAtLeast(1f)
+                localX = (px * scale).toInt()
+                localY = (py * scale).toInt()
             } else {
                 val scale = launcher.gridScale().coerceAtLeast(1f)
                 localX = ((px - dockW) * scale).toInt()
@@ -387,7 +395,12 @@ object TouchRouter {
             ) {
                 val tileX = px - dockW
                 val tileVisibleW = if (launcher.mapFullscreen) Int.MAX_VALUE else launcher.mapTileWidth
-                if (tileX in 0 until tileVisibleW) {
+                // 非全屏时 tile 内容区起于 CARD_MARGIN_PX（mapTileWidth 不含边距）——
+                // 缺下界闸会把左边距条带路由进地图屏，localX 为负数注入负坐标。
+                // 与竖屏分支（py >= CARD_MARGIN_PX）对齐。
+                val tileHit = if (launcher.mapFullscreen) tileX in 0 until tileVisibleW
+                    else tileX >= CARD_MARGIN_PX && tileX < CARD_MARGIN_PX + tileVisibleW
+                if (tileHit) {
                     inDock = false
                     targetDisplay = launcher.mapDisplayId
                     // 地图屏按布局动态 resize（分屏=tile×倍率、全屏=应用区×倍率，密度=

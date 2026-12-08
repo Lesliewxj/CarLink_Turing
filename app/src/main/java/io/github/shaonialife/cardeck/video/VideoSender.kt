@@ -117,7 +117,9 @@ class VideoSender(
             }
             val bitrate =
                 (
-                    ((width * height * 6L).toInt()).coerceIn(2_000_000, 10_000_000) *
+                    // coerceIn 必须在 Long 域做（width*height*6 可能超 Int.MAX_VALUE，
+                    // toInt() 先翻负再钳会得异常低码率）
+                    (width * height * 6L).coerceIn(2_000_000, 10_000_000) *
                         if (targetFps >= 60) 1.5f else 1f
                 ).toInt().coerceAtMost(15_000_000)
             log("VIDEO: 启动编码器 ${width}x$height@$targetFps ${bitrate / 1_000_000}Mbps（端口已连通）")
@@ -211,8 +213,15 @@ class VideoSender(
     // ---- 编码输出 → 协议封装发送 ----
 
     private fun drainEncoder() {
-        val codec = encoder ?: return
-        val output = socket?.getOutputStream() ?: return
+        val codec = encoder ?: run {
+            // 早退路径（encoder 为 null）也要走 stop 收尾——否则编码器/Surface 泄漏
+            stop()
+            return
+        }
+        val output = socket?.getOutputStream() ?: run {
+            stop()
+            return
+        }
         val bufferInfo = MediaCodec.BufferInfo()
         try {
             while (running.get()) {

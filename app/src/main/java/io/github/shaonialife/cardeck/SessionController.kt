@@ -235,6 +235,7 @@ object SessionController {
 
     // ---- 会话对象（进程级所有权；Activity 重建不影响）----
 
+    @Volatile
     private var wifiConnector: WifiCarPlayConnector? = null
 
     /**
@@ -280,13 +281,16 @@ object SessionController {
     /** DCL 双检锁的可发布字段（无 volatile 的双检锁是坏发布——虽然当前仅主线程调用，别留隐患）。 */
     @Volatile
     private var bluetoothServer: Iap2BluetoothServer? = null
+    @Volatile
     private var bluetoothClient: Iap2BluetoothClient? = null
+    @Volatile
     private var ctrlAdvertiser: CarPlayCtrlAdvertiser? = null
 
     /**
      * 常驻 `_airplay._tcp` 发现器（对照 catplay 的常驻 Bonjour cache）。
      * 加入热点即开始后台发现，交接端点时地址多半已就绪，不再现查现等。
      */
+    @Volatile
     private var endpointBrowser: CarPlayServiceBrowser? = null
 
     @Volatile
@@ -494,6 +498,7 @@ object SessionController {
      * 调一次，而 AudioSender 是在那之后才 `start()`（isRunning 尚 false）→ UI
      * 恒显示「车机侧声音 · 关闭」，用户据此误判测试状态。启动后回调一次。
      */
+    @Volatile
     var onAudioSenderChanged: (() -> Unit)? = null
 
     /** 会话建立互斥（端点交接 → 配对 → 推流全程只允许一条）。 */
@@ -1073,6 +1078,12 @@ object SessionController {
         // 判空双保险）
         unregisterBatteryRelay()
         unregisterNowPlayingRelay()
+        // 合成器输出窗 = VideoSender 的编码器输入 Surface——**必须先停合成器**
+        // 再释放编码器（VideoSender.stop 释放 inputSurface）。否则 GL 线程向已
+        // 释放 Surface 出帧；保留态路径（keepDisplays）detach 被整体跳过，合成器
+        // 会向已释放 Surface 渲染整段保留期。stopComposer 幂等，每轮配对起步时
+        // 调用是 no-op（此时尚无合成器）。
+        VirtualLauncher.stopComposer()
         videoSender?.stop()
         videoSender = null
         // 暗幕/常亮随会话收掉（本方法在每轮配对起步也会执行，新一轮推流起来后会重新置位）
@@ -2061,8 +2072,10 @@ object SessionController {
     }
 
     /** 音频路由抢占自愈的节流状态（每会话最多 5 次、间隔 ≥30s；retireSession 复位）。 */
+    @Volatile
     private var audioRouteReclaimLastAtMs = 0L
 
+    @Volatile
     private var audioRouteReclaimAttempts = 0
 
     /**

@@ -452,6 +452,9 @@ object VirtualLauncher {
     @Volatile
     private var dashSplitFraction = DASH_SPLIT_DEFAULT_FRACTION
 
+    /** commitDashSplit 复合更新锁（dashSplitPos/fraction/tile 原子写）。 */
+    private val dashSplitLock = Any()
+
     // ---- 卡片比例固定模式（2026-11-20 车机设置→仪表盘）----
     // 固定模式下比例由面板拖动条控制（松手生效），车机侧把手禁用（dashHandleHit
     // 拦截 + GridActivity 隐藏把手）；自由模式行为不变（拖拽持久化旧键）。几何读点
@@ -1448,6 +1451,21 @@ object VirtualLauncher {
         logSink?.invoke("LAUNCHER: 保留态复位到桌面（重连后点回仪表盘将自动对账恢复）")
     }
 
+    /**
+     * 停合成器并清引用（幂等）。
+     *
+     * **编码器退役前必须调用**：合成器输出窗 = VideoSender 的编码器输入 Surface
+     * （`codec.createInputSurface()` 经 attach 传入）——VideoSender.stop() 释放该
+     * Surface 后，合成器 GL 线程再 eglSwapBuffers 就是向已释放 Surface 出帧。
+     * 保留态路径尤其严重：detach() 被整体跳过，合成器会向已释放 Surface 渲染
+     * **整段保留期**（保留超时或下次 attach 才停）。stop() 现在会 join GL 线程，
+     * 确保 detach() 释放 SurfaceTexture 前 GL 已退出 composeFrame。
+     */
+    fun stopComposer() {
+        runCatching { composer?.stop() }
+        composer = null
+    }
+
     fun detach() {
         ScreenDimmer
             .detach()
@@ -2089,9 +2107,15 @@ object VirtualLauncher {
                 (clamped - splitMainOffset() - CARD_MARGIN_PX - dashMiddleGapPx() / 2f) / splitUsableLen(dashMiddleGapPx()),
                 dashMiddleGapPx(),
             )
-        dashSplitPos = clamped
-        dashSplitFraction = geom.fraction
-        if (dockAtBottom) mapTileHeight = geom.tileLen else mapTileWidth = geom.tileLen
+        // 复合更新原子化：dashSplitPos / dashSplitFraction / mapTile* 三个 volatile
+        // 字段需一致——TouchRouter（读 dashSplitPos）与 GridActivity（读 mapTileHeight）
+        // 可能读到「新把手位置 + 旧 tile 尺寸」的撕裂组合。synchronized 保证写端原子；
+        // 读端仍各自 volatile 读（窗口微秒级、后果单帧几何偏差、下次 commit 自愈）。
+        synchronized(dashSplitLock) {
+            dashSplitPos = clamped
+            dashSplitFraction = geom.fraction
+            if (dockAtBottom) mapTileHeight = geom.tileLen else mapTileWidth = geom.tileLen
+        }
         composer?.setTileEdgeOverride(clamped - DASH_GAP_PX / 2f)
         if (!mapFullscreen) resizeMapDisplay(false)
         // 固定应用卡片同步 resize（拖拽中纹理整幅拉伸，松手才真实 resize——同地图 tile）

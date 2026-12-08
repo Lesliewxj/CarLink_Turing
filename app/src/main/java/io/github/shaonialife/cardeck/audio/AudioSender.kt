@@ -1171,6 +1171,12 @@ class AudioSender(
         // 反复打标，接收端每见一次 marker 就当作帧不连续、重置 jitter buffer
         // → 可能永不进入稳定排播。按有声版恢复「仅首包打标」。
         val wire = sealPacket(payload, sequence, timestamp, nonceCounter, markerPending)
+        if (wire.isEmpty()) {
+            // 密封失败（native 返回 null → ByteArray(0)）：不发零长度 UDP 包——
+            // 接收端收到空包会当作帧损坏。不推进 sequence/timestamp，下一包重试。
+            log("AUDIO: 密封失败（seq=$sequence）——跳过本包")
+            return false
+        }
         markerPending = false
         lastPacketAt = now
         // pacer 基点记账（0xD4 同步锚用）：本包 ts ↔ 实际发送完成时刻

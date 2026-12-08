@@ -115,6 +115,10 @@ object NotificationAccess {
     ) {
         // 服务已连上（onListenerConnected 置位）就无需探测，避免每次会话建立都跑 dumpsys。
         if (serviceConnected) return
+        // 授权授予路径（ensureGranted 的 granting CAS 分支）正在执行 allow_listener——
+        // 此时再 disallow+allow 会与它交错，把刚授予的监听器关掉。授予路径自己会
+        // 建立绑定，跳过本次重绑（下次 ensureGranted 再试）。
+        if (granting.get()) return
         if (!rebinding.compareAndSet(false, true)) return
         try {
             val live = Shell.exec("dumpsys notification --noredact", timeoutMs = 6_000).output

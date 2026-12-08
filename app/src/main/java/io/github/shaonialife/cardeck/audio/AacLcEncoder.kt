@@ -119,6 +119,7 @@ class AacLcEncoder(
     /** 每帧 PCM 输入字节数。 */
     val inputFrameBytes: Int = pcmBytes(channels)
 
+    @Volatile
     var started: Boolean = false
         private set
 
@@ -177,8 +178,13 @@ class AacLcEncoder(
                     encoder.queueInputBuffer(inputIndex, 0, 0, presentationUs, 0)
                 } else {
                     buffer.clear()
-                    buffer.put(pcm, 0, size.coerceAtMost(buffer.capacity()))
-                    encoder.queueInputBuffer(inputIndex, 0, size, presentationUs, 0)
+                    // 写入长度必须 == 入队长度：个别硬件编码器对 KEY_MAX_INPUT_SIZE 给得比
+                    // 帧字节数小，此前 put 钳到容量却按原始 size 入队——未写入的字节被
+                    // 当有效数据编码出杂音帧。钳到容量的帧按实际写入量入队（丢尾字节
+                    // 好过编码垃圾）。
+                    val written = size.coerceAtMost(buffer.capacity())
+                    buffer.put(pcm, 0, written)
+                    encoder.queueInputBuffer(inputIndex, 0, written, presentationUs, 0)
                     presentationUs += FRAME_SAMPLES * 1_000_000L / sampleRate
                 }
             }
@@ -261,6 +267,10 @@ class AacLcEncoder(
     private fun buildAdts(raw: ByteArray): ByteArray =
         (NativeBridge.nativeMediaAdtsHeader(raw.size, sampleRate, channels) ?: ByteArray(0)) + raw
 
+    /** 与 [encode] 同一把方法锁——stop 把 codec 置 null 并 release 时 pacer 可能
+     * 正在 encode：不持锁会 release 掉正在使用的编码器（IllegalStateException
+     * 被 encode 吞掉，窗口内帧静默丢失）。 */
+    @Synchronized
     fun stop() {
         val encoder = codec ?: return
         codec = null

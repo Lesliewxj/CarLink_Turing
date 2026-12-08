@@ -381,8 +381,11 @@ class DockPanelFragment : SettingsPanelFragment() {
         val widthSeek = view.findViewById<SeekBar>(R.id.dockWidthSeek)
         val widthValue = view.findViewById<TextView>(R.id.dockWidthValue)
         val savedWidth = DockPrefs.widthPercent(requireContext())
-        widthSeek.progress = (savedWidth - DockPrefs.WIDTH_MIN) / DockPrefs.WIDTH_STEP
-        widthValue.text = "$savedWidth%"
+        // 脏数据（非 5 倍数，如 73）吸附到最近档——否则滑条停在 70% 但文本 73%，
+        // 松手后 clamp 重存才自愈。直接显示吸附值，用户无感。
+        val snappedWidth = DockPrefs.WIDTH_MIN + ((savedWidth - DockPrefs.WIDTH_MIN) / DockPrefs.WIDTH_STEP) * DockPrefs.WIDTH_STEP
+        widthSeek.progress = (snappedWidth - DockPrefs.WIDTH_MIN) / DockPrefs.WIDTH_STEP
+        widthValue.text = "$snappedWidth%"
         widthSeek.setOnSeekBarChangeListener(
             object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(
@@ -514,8 +517,12 @@ class DashboardPanelFragment : SettingsPanelFragment() {
 
         fun refreshSeek() {
             val fraction = DashSplitPrefs.fixedFraction(ctx)
+            // Math.round 防浮点截断（0.23 → (0.23-0.2)/0.01 = 2.999… → toInt 得 2，
+            // 滑条显示 22% 而文本 23%，松手后 clamp 重存才自愈）
             seek.progress =
-                ((fraction - VirtualLauncher.DASH_SPLIT_MIN_FRACTION) / 0.01f).toInt().coerceIn(0, seek.max)
+                Math.round((fraction - VirtualLauncher.DASH_SPLIT_MIN_FRACTION) / 0.01f)
+                    .toInt()
+                    .coerceIn(0, seek.max)
             value.text = percentText(fraction)
         }
 

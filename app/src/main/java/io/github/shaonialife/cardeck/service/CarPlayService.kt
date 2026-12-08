@@ -90,12 +90,21 @@ class CarPlayService : Service() {
             } else {
                 android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             }
-        androidx.core.app.ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            buildNotification(),
-            fgsTypes,
-        )
+        try {
+            androidx.core.app.ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification(),
+                fgsTypes,
+            )
+        } catch (t: Throwable) {
+            // 后台启动 FGS 限制（Android 12+）：ACL 广播冷启动时 startForeground 可能抛
+            // SecurityException/ForegroundServiceTypeNotAllowed——不拦会在 onStartCommand
+            // 直接击穿进程。降级为「服务存活但非前台」，连接流程仍可由用户从 UI 发起。
+            android.util.Log.e(TAG, "startForeground 失败（后台启动限制？）: $t")
+            // 不 acquireLocks：锁是给前台服务的，后台降级形态下拿锁会阻碍系统回收。
+            return START_NOT_STICKY
+        }
         acquireLocks()
         // 授权结果在（用户刚确认投屏）时：升级前台类型再创建投影（try/catch 兜底不崩）
         if (pendingProjectionResult != null) {

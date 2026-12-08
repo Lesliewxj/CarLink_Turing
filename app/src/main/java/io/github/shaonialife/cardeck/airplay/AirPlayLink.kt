@@ -353,12 +353,22 @@ class AirPlayLink(
             log("AIRPLAY: ⚠ 会话创建失败（so 未加载？）")
             return "{\"op\":\"pairFail\"}"
         }
-        applyPlatformIdentity(handle)
-        val outcome = pumpPairingSession(handle)
-        // 失败路径才销毁（成功路径句柄移交 controlSessionHandle）
-        if (controlSessionHandle != handle) {
-            NativeBridge.nativeAirplayDestroy(handle)
-        }
+        // try/finally 保证异常路径也销毁句柄——applyPlatformIdentity / pumpPairingSession
+        // 抛异常时（如 JSONException、socket 超时）controlSessionHandle 尚未接管，
+        // 不销毁则原生会话线程与状态泄漏至进程结束。上层 catch 只记日志不调 close。
+        val outcome =
+            try {
+                applyPlatformIdentity(handle)
+                pumpPairingSession(handle)
+            } catch (t: Throwable) {
+                log("AIRPLAY: 配对异常 - ${t.message ?: t.javaClass.simpleName}")
+                "{\"op\":\"pairFail\"}"
+            } finally {
+                // 失败路径才销毁（成功路径句柄移交 controlSessionHandle）
+                if (controlSessionHandle != handle) {
+                    NativeBridge.nativeAirplayDestroy(handle)
+                }
+            }
         return outcome
     }
 
@@ -2034,6 +2044,13 @@ class AirPlayLink(
             val wk = eventsWriteKey ?: ByteArray(0)
             val rk = eventsReadKey ?: ByteArray(0)
             val created = NativeBridge.nativeAirplayEventCreate(controlSessionHandle, wk, rk) == 1
+            // 创建失败 + 期望加密（双钥非空）→ 密态与接收端错配（BAD_DECRYPT 拆链），
+            // 不建通道。期望明文（无双钥）时 created=false 是正常形态，照常建通道。
+            if (!created && wk.size == 32) {
+                log("EVENT: ⚠ 事件通道创建失败且期望加密——跳过（避免密态错配拆链）")
+                runCatching { socket.close() }
+                return
+            }
             // fw ForwardData 径（2026-11-14 拆 JSON 中转层）：事件通道上的
             // iAPSendMessage（iAP2 虚链字节）在 Rust 内直喂第二端点，不经
             // Kotlin 命令面。链接须在**读线程起跑前**预创建并绑定——固件 =

@@ -87,6 +87,20 @@ class DockActivity : AppCompatActivity() {
     /** 全局壁纸暗度监听（与 dock 专属暗幕叠加，同一套重绘路径）。 */
     private val wallpaperDimListener: () -> Unit = { runOnUiThread { applyDockPrefs() } }
 
+    /**
+     * 仪表盘模式监听（dock 主页图标随模式切换房屋/田字格）。
+     * 具名字段：onDestroy 对称移除——匿名 lambda 无法移除，每次 Activity 重建
+     * 都会向进程级单例再挂一个捕获 this 的监听器（旧 Activity 无法 GC）。
+     */
+    private val dashboardListener: (Boolean) -> Unit =
+        { dashboard ->
+            runOnUiThread {
+                findViewById<ImageView>(R.id.dockHome)?.setImageResource(
+                    if (dashboard) R.drawable.ic_dock_home else R.drawable.ic_dock_dashboard,
+                )
+            }
+        }
+
     private val batteryReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(
@@ -112,17 +126,11 @@ class DockActivity : AppCompatActivity() {
             setOnClickListener { Bg.run("dock-home") { VirtualLauncher.onHomePressed() } }
             // 图标随模式切换：仪表盘激活=房屋（点按回桌面）；否则=田字格（点按进仪表盘）。
             // 应用中与桌面同为田字格——两种场景下的动作都是进仪表盘，语义一致。
-            VirtualLauncher.addDashboardListener { dashboard ->
-                runOnUiThread {
-                    setImageResource(
-                        if (dashboard) R.drawable.ic_dock_home else R.drawable.ic_dock_dashboard,
-                    )
-                }
-            }
             setImageResource(
                 if (VirtualLauncher.dashboardMode) R.drawable.ic_dock_home else R.drawable.ic_dock_dashboard,
             )
         }
+        VirtualLauncher.addDashboardListener(dashboardListener)
 
         VirtualLauncher.addRunningAppsListener(refreshListener)
         // 右侧卡片固定应用切换 → 常驻项即时刷新（默认地图变化由 3s 轮询兜底）
@@ -151,6 +159,7 @@ class DockActivity : AppCompatActivity() {
         if (current === this) current = null
         VirtualLauncher.removeRunningAppsListener(refreshListener)
         VirtualLauncher.removePinnedCardListener(refreshListener)
+        VirtualLauncher.removeDashboardListener(dashboardListener)
         pollHandler.removeCallbacksAndMessages(null)
         clockHandler.removeCallbacks(clockTicker)
         WallpaperStore

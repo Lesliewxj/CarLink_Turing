@@ -21,10 +21,6 @@ object DisplayPrefs {
 
     const val FPS_DEFAULT = 30
 
-    /** 触摸 move 注入节流默认值（ms）：0=默认关闭，交互滞后时在「显示」面板调高试验。 */
-    const val MOVE_THROTTLE_DEFAULT = 0
-    const val MOVE_THROTTLE_MAX = 48
-
     /** 连接时真息屏（物理面板断电）默认值。 */
     // 默认**关**（2026-10-24 用户要求）：连接成功就断面板对多数人太激进，
     // 想要的人在 设置→显示 手动开启（开关保留，只改默认值）

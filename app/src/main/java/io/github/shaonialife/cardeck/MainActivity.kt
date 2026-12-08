@@ -228,6 +228,18 @@ class MainActivity : AppCompatActivity() {
     private val wallpaperVersionListener: (Long) -> Unit =
         { _ -> runOnUiThread { refreshWallpaperStatus() } }
 
+    /**
+     * 三个进程级 logSink 的具名引用（onDestroy 对称摘除）。
+     *
+     * CarPlayService 前台保活使进程在 MainActivity 销毁后继续存活——lambda 捕获的
+     * 已销毁 Activity（含整个 View 树）会被 TouchRouter/VirtualLauncher/CarInputClient
+     * 长期持有，直到下次创建 MainActivity 才覆盖。具名字段 + 身份判断摘除。
+     */
+    private var touchLogSink: ((String) -> Unit)? = null
+    private var launcherLogSink: ((String) -> Unit)? = null
+    private var carInputLogSink: ((String) -> Unit)? = null
+    private var audioSenderChangedRef: (() -> Unit)? = null
+
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val data = result.data
@@ -1024,9 +1036,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        TouchRouter.logSink = { line -> log(line) }
-        VirtualLauncher.logSink = { line -> log(line) }
-        CarInputClient.logSink = { line -> log(line) }
+        touchLogSink = { line -> log(line) }
+        launcherLogSink = { line -> log(line) }
+        carInputLogSink = { line -> log(line) }
+        TouchRouter.logSink = touchLogSink
+        VirtualLauncher.logSink = launcherLogSink
+        CarInputClient.logSink = carInputLogSink
 
         log("CarDeck Phase 0 就绪")
         log("真车：与车机蓝牙配对 + 手机加入车机热点 -> 点「启动连接」（自动主动连入车机）")
@@ -1086,9 +1101,10 @@ class MainActivity : AppCompatActivity() {
         updateConnectedSubline()
         updateHeroStats()
         // 音频 sender 启动/停止后刷新「车机侧声音」标签（2026-11-18）
-        SessionController.onAudioSenderChanged = {
+        audioSenderChangedRef = {
             runOnUiThread { if (!isFinishing && !isDestroyed) updateAudioTag() }
         }
+        SessionController.onAudioSenderChanged = audioSenderChangedRef
         updateAudioTag()
         updateReadyRow()
         updateShizukuChip()
@@ -2636,5 +2652,19 @@ class MainActivity : AppCompatActivity() {
         WallpaperStore.removeListener(wallpaperVersionListener)
         wallpaperDimSeek = null
         wallpaperDimValue = null
+        // 三个进程级 logSink 对称摘除（CarPlayService 保活使进程存活——不摘则
+        // 已销毁 Activity 的 View 树被长期持有）。身份判断防误清新实例的 sink。
+        if (TouchRouter.logSink === touchLogSink) TouchRouter.logSink = null
+        if (VirtualLauncher.logSink === launcherLogSink) VirtualLauncher.logSink = null
+        if (CarInputClient.logSink === carInputLogSink) CarInputClient.logSink = null
+        touchLogSink = null
+        launcherLogSink = null
+        carInputLogSink = null
+        // onAudioSenderChanged：后台线程（airplay-pairing）调用，主线程赋值——
+        // @Volatile 已加，销毁时对称摘除（不清则销毁的 Activity 回调被 SessionController 长期持有）。
+        if (SessionController.onAudioSenderChanged === audioSenderChangedRef) {
+            SessionController.onAudioSenderChanged = null
+        }
+        audioSenderChangedRef = null
     }
 }

@@ -104,9 +104,12 @@ class CarPlayCtrlAdvertiser(
     var inviteCount: Int = 0
         private set
 
+    /** inviteCount 自增/清零的互斥锁（并发连接线程，2026-11-22 审查）。 */
+    private val inviteCountLock = Any()
+
     /** 新一轮连接开始时清零（避免把上一轮的邀请当成本轮信号）。 */
     fun resetInviteCount() {
-        inviteCount = 0
+        synchronized(inviteCountLock) { inviteCount = 0 }
     }
 
     /** 注册时的 WiFi SSID：换网（2.4G→5G 或车机热点切换）后旧注册不可见，需重新注册。 */
@@ -176,17 +179,21 @@ class CarPlayCtrlAdvertiser(
         }
         registeredSsid = ssid
         registeredNetwork = network ?: registeredNetwork
-        var ok = start()
-        if (!ok) {
-            // 注销是异步的：极端情况下 registerService 会遇到 "listener already in use"，
-            // 稍候重试一次（真车实测 10-11：300ms 不够，需要更长）
-            try {
-                Thread.sleep(1_200)
-            } catch (_: InterruptedException) {
-            }
-            ok = start()
+        if (start()) return true
+        // 注销是异步的：极端情况下 registerService 会遇到 "listener already in use"，
+        // 稍候重试一次（真车实测 10-11：300ms 不够，需要更长）。
+        // **sleep 必须在锁外**：持锁 sleep 会阻塞同为 @Synchronized 的 stop() 1.2s——
+        // 期间 ctrl 广播仍对外可见（用户已请求断开却还收邀请）。
+        retryStartAfterDelay()
+    }
+
+    /** 首次 start 失败后的延迟重试（sleep 在锁外，start 重入 @Synchronized）。 */
+    private fun retryStartAfterDelay(): Boolean {
+        try {
+            Thread.sleep(1_200)
+        } catch (_: InterruptedException) {
         }
-        return ok
+        return synchronized(this) { start() }
     }
 
     @Synchronized
@@ -302,12 +309,19 @@ class CarPlayCtrlAdvertiser(
             // 分类 + 应答字节面 100% Rust（fw: __APCarPlayControlServerHandleMessage
             // @0x243da8714 直切——fw::airplay::ctrl + nativeAirplayCtrl{Kind,Respond}，
             // TimingServer 同构：Kotlin 只剩 socket 泵）。
+            // so 未加载时跳过（UnsatisfiedLinkError 被 Bg 吞掉但不该静默丢邀请）。
+            if (!NativeBridge.available) {
+                log("$TAG: so 未加载——ctrl 邀请无法应答")
+                return@run
+            }
             val kind = NativeBridge.nativeAirplayCtrlKind(head.toByteArray(Charsets.US_ASCII))
             val response = kind?.let { NativeBridge.nativeAirplayCtrlRespond(head.toByteArray(Charsets.US_ASCII)) }
             if (kind == "connect") {
                 // 车机 ctrl 邀请 = 会话启动命令（fw: connect 命令域；MMI 6318
                 // 实车形态——邀请 ×3 零 0x4301，2026-11-05 定谳）。
-                inviteCount++
+                // 并发自增（车机每会话 ~7 次 ×1.5s 探测，多连接线程）——@Volatile
+                // 字段的 ++ 非原子会丢计数；诊断字段用锁保原子（读方仍 volatile 读）。
+                synchronized(inviteCountLock) { inviteCount++ }
                 log("$TAG: ✓ 车机 ctrl 邀请（第 $inviteCount 次）——AirPlay 窗口已开启")
                 onCarInvite?.invoke(peer)
             }
@@ -398,6 +412,10 @@ class CarPlayCtrlAdvertiser(
             ) {
                 // 重置状态：下一次 ensureForNetwork（新会话的 0x5703）会重新注册
                 registered = false
+                // 必须清 activeListener：否则下一次 ensureForNetwork 见
+                // registered==false 跳过注销分支直接注册新 listener，旧失败 listener
+                // 对象被孤儿化（注册已失败，影响小但状态不一致）
+                activeListener = null
                 log("$TAG: mDNS 注册失败 code=$errorCode（下次会话自动重试）")
             }
 

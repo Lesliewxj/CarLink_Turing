@@ -184,8 +184,12 @@ class Iap2LinkChannel(
                 }
                 if (count == 0) continue
                 if (terminated) return
+                // 捕获局部 handle：close() 可能在 terminated 检查后、feed 前
+                // 销毁句柄——局部副本 + terminated 复查防 use-after-destroy。
+                val h = handle
+                if (terminated || h == 0L) return
                 dumpInbound(buffer.copyOf(count))
-                NativeBridge.nativeSessionFeed(handle, buffer.copyOf(count))
+                NativeBridge.nativeSessionFeed(h, buffer.copyOf(count))
             }
         } catch (error: Throwable) {
             finish(error.message ?: error.javaClass.simpleName)
@@ -206,7 +210,10 @@ class Iap2LinkChannel(
     private fun runPacer() {
         while (!terminated) {
             if (handle == 0L) break
-            val sleep = NativeBridge.nativeSessionTick(handle).coerceIn(1, 20).toLong()
+            // 局部捕获 handle：close() 可能在 handle 检查后、tick 前销毁句柄
+            val h = handle
+            if (terminated || h == 0L) break
+            val sleep = NativeBridge.nativeSessionTick(h).coerceIn(1, 20).toLong()
             val now = System.currentTimeMillis()
             if (now - lastEventPollMs >= 1000) {
                 lastEventPollMs = now

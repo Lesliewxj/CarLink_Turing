@@ -310,11 +310,11 @@ object NativeBridge {
      * MfiLengthMemory 记忆与基线顺序）。
      *
      * [certDer] 是 0xAA01 收到的对端证书 DER 字节；[negotiatedMfi4] = 本会话
-     * 是否协商为 MFi4 证书。
+     * 是否协商为 MFi4 证书（Int 0/1——Boolean 跨 JNI 高位垃圾隐患，本文件统一约定）。
      */
     external fun nativeMfiChallengeSizeForCertificate(
         certDer: ByteArray,
-        negotiatedMfi4: Boolean,
+        negotiatedMfi4: Int,
         authVerMajor: Int = 0,
     ): Int
 

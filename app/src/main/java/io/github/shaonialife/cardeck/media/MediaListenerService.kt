@@ -54,13 +54,23 @@ class MediaListenerService : NotificationListenerService() {
         // 重装后监听器未被系统绑定，卡片长时间停在旧状态）。
         MediaSessionsState.publish(null)
         watched.clear()
+        // 断开≠销毁：NotificationAccess.rebindIfNotConnected 的 disallow+allow 会触发
+        // 「断开→重连」而**不经过 onDestroy**——不摘监听器/轮询的话，重连后
+        // onListenerConnected 会二次注册（同一 sessionListener 重复投递 +
+        // 两条轮询循环并存，耗电 + 回调双投递）。幂等：disconnect 与 destroy 都调。
+        teardownListeners()
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(periodicRefresh)
-        runCatching { manager.removeOnActiveSessionsChangedListener(sessionListener) }
+        teardownListeners()
         MediaSessionsState.publish(null)
         super.onDestroy()
+    }
+
+    /** 摘除会话监听器与兜底轮询（幂等——disconnect 与 destroy 都会调）。 */
+    private fun teardownListeners() {
+        mainHandler.removeCallbacks(periodicRefresh)
+        runCatching { manager.removeOnActiveSessionsChangedListener(sessionListener) }
     }
 
     private val manager by lazy {
@@ -99,14 +109,20 @@ class MediaListenerService : NotificationListenerService() {
             }
         }
 
-    /** 上次封面提取键（会话+歌名+封面 uri）——getBitmap 每次反序列化，1s 轮询不能重复做。 */
+    /** 上次封面提取键（会话+歌名+封面 uri）——getBitmap 每次反序列化，1s 轮询不能重复做。
+     * 三个字段由 artExecutor 后台线程写（artFor 解码完成）、主线程读（artFor 入口）—
+     * 必须 @Volatile：否则引用发布无 happens-before，可读到半构造/旧值或过期键
+     * （封面错配）。 */
+    @Volatile
     private var lastArtKey: String? = null
 
     /** 封面位图缓存（键不变时复用同一实例，保证 NowPlaying 的 equals 判稳）。 */
+    @Volatile
     private var cachedArt: android.graphics.Bitmap? = null
 
     /** 上次「键匹配但封面为空」的时刻：切歌瞬间 metadata 常不完整（歌名先到、
      *  封面字段滞后），空结果只保持 2 秒，之后重试直到封面就绪。 */
+    @Volatile
     private var artEmptyAt = 0L
 
     /** 封面 uri 解码专用单线程（串行；主线程不能做 IO/解码）。 */

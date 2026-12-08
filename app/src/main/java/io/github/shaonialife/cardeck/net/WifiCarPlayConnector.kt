@@ -245,6 +245,10 @@ class WifiCarPlayConnector(
 
                 override fun onUnavailable() {
                     log("WiFi: 系统未允许加入 \"$ssid\"（用户拒绝或热点不在范围内）")
+                    // **必须置位**：调用方据此跳过弹框应答窗与深度兜底——系统已明确
+                    // 拒绝（用户拒了授权框/热点不在范围），继续等待只会空烧车机 AirPlay
+                    // 窗口（~15s）并向用户提示「请在系统弹窗中点连接」（他已拒绝，误导）。
+                    unavailable.set(true)
                     latch.countDown()
                 }
 

@@ -24,7 +24,12 @@ class CarPlayServiceBrowser(
     }
 
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    @Volatile
     private var discovering = false
+
+    /** start/stop 互斥锁：discovering 检查 + discoverServices 必须原子——两个线程
+     *  同时 start() 会双双通过检查并重复注册发现（auto-join 线程与端点交接线程都会调）。 */
+    private val discoveryLock = Any()
 
     /**
      * 已解析到的 `_airplay._tcp`（本网段）。在加入车机热点的瞬间就开始后台发现，
@@ -57,20 +62,35 @@ class CarPlayServiceBrowser(
     }
 
     fun start(serviceType: String = AIRPLAY_TYPE) {
-        if (discovering) {
-            log("$TAG: 已在扫描中")
-            return
+        synchronized(discoveryLock) {
+            if (discovering) {
+                log("$TAG: 已在扫描中")
+                return
+            }
+            log("$TAG: 开始发现 $serviceType")
+            val started =
+                runCatching {
+                    nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
+                    true
+                }.getOrElse {
+                    log("$TAG: discoverServices 失败 - ${it.message}")
+                    false
+                }
+            if (!started) {
+                // 注册失败不得留 discovering=true——否则后续 start() 永远短路
+                return
+            }
+            discovering = true
         }
-        log("$TAG: 开始发现 $serviceType")
-        nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
-        discovering = true
     }
 
     fun stop() {
-        if (!discovering) return
-        runCatching { nsdManager.stopServiceDiscovery(discoveryListener) }
-        discovering = false
-        log("$TAG: 停止发现")
+        synchronized(discoveryLock) {
+            if (!discovering) return
+            runCatching { nsdManager.stopServiceDiscovery(discoveryListener) }
+            discovering = false
+            log("$TAG: 停止发现")
+        }
     }
 
     private val discoveryListener =
@@ -95,6 +115,9 @@ class CarPlayServiceBrowser(
             override fun onDiscoveryStopped(serviceType: String) = Unit
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                // stop() 后的在途回调不再解析——否则解析结果会污染下一轮缓存
+                // （resetCache 只清 resolved，stop→start 紧邻时旧解析可能刚落盘）
+                if (!discovering) return
                 log("$TAG: 发现服务 ${serviceInfo.serviceName} (${serviceInfo.serviceType})，解析中…")
                 resolveWithRetry(serviceInfo, attempts = 3)
             }
